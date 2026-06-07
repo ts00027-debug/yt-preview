@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<!-- YouTube はリファラーで埋め込み元を識別する(エラー152/153対策)。github.io のオリジンを送る。 -->
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>preview</title>
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
+  #player, #player iframe { position: absolute; inset: 0; width: 100% !important; height: 100% !important; border: 0; }
+</style>
+</head>
+<body>
+<div id="player"></div>
+<script>
+(function () {
+  "use strict";
+
+  var params   = new URLSearchParams(location.search);
+  var videoId  = params.get("v") || "";
+  var wantVol  = parseInt(params.get("vol") || "100", 10);
+  if (isNaN(wantVol)) wantVol = 100;
+  wantVol = Math.max(0, Math.min(100, wantVol));
+
+  // 簡易バリデーション(YouTube動画IDは英数 _ - で11文字程度)
+  if (!/^[\w-]{6,15}$/.test(videoId)) { return; }
+
+  var player = null;
+
+  function ensurePlaying(target, allowUnmute) {
+    try {
+      if (allowUnmute) {
+        target.setVolume(wantVol);
+        target.unMute();          // 音あり優先(委譲済みアクティベーションがあれば許可される)
+      }
+      target.playVideo();
+    } catch (e) {}
+  }
+
+  function onReady(ev) {
+    var t = ev.target;
+    // まず音ありで再生を試す
+    ensurePlaying(t, true);
+    // 600ms後、止まっていたら(=音あり自動再生が拒否された)ミュートで再生継続し黒画面を回避
+    setTimeout(function () {
+      try {
+        var st = t.getPlayerState ? t.getPlayerState() : 1;
+        // -1:未開始 0:終了 1:再生中 2:一時停止 3:バッファ 5:準備完了
+        if (st !== 1 && st !== 3) {
+          t.mute();
+          t.playVideo();
+        }
+      } catch (e) {}
+    }, 600);
+  }
+
+  function createPlayer() {
+    player = new YT.Player("player", {
+      host: "https://www.youtube-nocookie.com",  // クッキー/履歴の足跡を減らす
+      videoId: videoId,
+      width: "100%",
+      height: "100%",
+      playerVars: {
+        autoplay: 1,
+        mute: 1,            // まずミュート自動再生で確実に再生開始(黒画面回避)
+        controls: 0,        // 余計なUIを出さない
+        modestbranding: 1,
+        rel: 0,
+        fs: 0,
+        playsinline: 1,
+        iv_load_policy: 3,  // アノテーション無効
+        disablekb: 1,
+        origin: location.origin
+      },
+      events: { onReady: onReady }
+    });
+  }
+
+  // 親(youtube.com の Holodex バー)からの制御を受け付ける(任意)
+  window.addEventListener("message", function (e) {
+    if (!player) return;
+    var d = e.data || {};
+    try {
+      if (d.type === "yt-stop")        { player.stopVideo(); }
+      else if (d.type === "yt-unmute") { ensurePlaying(player, true); }
+      else if (d.type === "yt-mute")   { player.mute(); }
+    } catch (err) {}
+  });
+
+  if (window.YT && window.YT.Player) {
+    createPlayer();
+  } else {
+    window.onYouTubeIframeAPIReady = createPlayer;
+    var s = document.createElement("script");
+    s.src = "https://www.youtube.com/iframe_api";
+    document.head.appendChild(s);
+  }
+})();
+</script>
+</body>
+</html>
